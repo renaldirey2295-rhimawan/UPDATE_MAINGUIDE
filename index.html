@@ -1,1 +1,237 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root{--navy:#17365d;--blue:#245b91;--bg:#f3f6fa;--line:#dce4ee;--muted:#65758b;--green:#16865b}
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:#1c2938}
+    header{background:linear-gradient(120deg,#17365d,#286da6);color:white;padding:22px 20px}
+    header h1{margin:0;font-size:22px} header p{margin:7px 0 0;color:#d9e8f7;font-size:13px}
+    main{max-width:1100px;margin:20px auto;padding:0 14px 40px}
+    .toolbar,.card,.panel{background:white;border:1px solid var(--line);border-radius:13px;padding:16px;margin-bottom:14px;box-shadow:0 2px 8px #152c4510}
+    .toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+    label{display:block;font-size:12px;font-weight:bold;color:#506176;margin-bottom:6px}
+    input,select{width:100%;padding:10px;border:1px solid #cbd6e2;border-radius:8px;font-size:14px;background:#fff}
+    .field{min-width:160px;flex:1}.card h2{font-size:17px;color:var(--navy);margin:0 0 14px}
+    .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+    .subhead{font-weight:bold;color:#36516f;margin:14px 0 8px;font-size:13px}
+    .total{font-size:12px;color:var(--muted);margin-top:7px}
+    .total b{color:var(--green);font-size:15px}
+    .movement-row{display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr 1.2fr 1.4fr auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid #edf1f5}
+    button{border:0;border-radius:8px;padding:11px 15px;font-weight:bold;cursor:pointer}
+    .primary{background:var(--navy);color:white}.secondary{background:#e8eef5;color:#23415f}.danger{background:#fff0f0;color:#b52e2e}
+    .actions{display:flex;gap:9px;flex-wrap:wrap}.status{font-size:13px;color:var(--muted);margin:8px 0}
+    .hidden{display:none}.small{font-size:12px;color:var(--muted)}
+    @media(max-width:760px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.movement-row{grid-template-columns:repeat(2,minmax(0,1fr))}.movement-row button{grid-column:span 2}}
+    @media(max-width:420px){.grid{grid-template-columns:1fr 1fr}header h1{font-size:19px}}
+    @media print{header,.toolbar,.actions,.no-print{display:none!important}body{background:#fff}.card,.panel{box-shadow:none;break-inside:avoid}main{max-width:none;margin:0;padding:0}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>MAIN GUIDE CONTROL</h1>
+  <p>Monthly Actual Manpower Report · Team Area</p>
+</header>
+<main>
+  <section class="toolbar no-print">
+    <div class="field"><label>PERIODE LAPORAN</label><input id="period" type="month"></div>
+    <div class="field"><label>TANGGAL ACUAN ACTUAL</label><input id="referenceDate" type="date"></div>
+    <div class="actions">
+      <button class="secondary" onclick="loadMonth()">Muat Periode</button>
+      <button class="primary" onclick="saveMonth()">Simpan / Update</button>
+    </div>
+  </section>
 
+  <div id="storeForms"></div>
+
+  <section class="panel">
+    <h2>RESIGN / END & RESES</h2>
+    <p class="small">Catat perubahan manpower selama periode berjalan. Nama crew dan tanggal efektif dapat diisi agar histori lebih jelas.</p>
+    <div id="movementRows"></div>
+    <div class="actions no-print" style="margin-top:12px">
+      <button class="secondary" onclick="addMovement()">+ Tambah Catatan</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>EXPORT REPORT</h2>
+    <p class="small">Export menggunakan data yang sudah tersimpan pada periode terpilih.</p>
+    <div class="actions no-print">
+      <button class="secondary" onclick="exportWhatsApp()">Copy Format WhatsApp</button>
+      <button class="secondary" onclick="exportExcel()">Export Excel</button>
+      <button class="secondary" onclick="window.print()">Export PDF</button>
+    </div>
+    <textarea id="waOutput" class="hidden" style="width:100%;height:220px;margin-top:12px"></textarea>
+  </section>
+  <div id="status" class="status">Menghubungkan ke database...</div>
+</main>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbx77SPspLQWSqLU8iyDEFG8cU6-ROgJmjtNa_Z-m9reqha0gRilQ8-luKyV0geoS-Qa/exec";
+let STORE_NAMES=[];
+const LABELS=[['tetapKontrak','Tetap/Kontrak'],['magang','Magang'],['dw','DW'],['partTime','Part Time']];
+
+function setStatus(t){document.getElementById('status').textContent=t;}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function numberInput(id,label,value=0){return `<div><label>${label}</label><input type="number" min="0" step="1" id="${id}" value="${value}"></div>`;}
+function storeCard(store,i,data){
+  const f=data?.front||{},b=data?.back||{};
+  const fields=(section,obj)=>LABELS.map(([key,label])=>numberInput(`s${i}_${section}_${key}`,label,obj[key]||0)).join('');
+  return `<section class="card" data-store="${esc(store)}">
+    <h2>${esc(store)}</h2>
+    <div class="grid">${numberInput(`s${i}_managerial`,'MANAGERIAL',data?.managerial||0)}</div>
+    <div class="subhead">FRONT</div><div class="grid">${fields('front',f)}</div>
+    <div class="total">Total Front: <b id="s${i}_front_total">0</b></div>
+    <div class="subhead">BACK</div><div class="grid">${fields('back',b)}</div>
+    <div class="total">Total Back: <b id="s${i}_back_total">0</b></div>
+    <div class="total">Total Manpower: <b id="s${i}_all_total">0</b></div>
+  </section>`;
+}
+function renderStores(records){
+  const map={};(records||[]).forEach(x=>map[x.store]=x);
+  document.getElementById('storeForms').innerHTML=STORE_NAMES.map((s,i)=>storeCard(s,i,map[s]||{})).join('');
+  STORE_NAMES.forEach((_,i)=>{
+    document.querySelectorAll(`[id^="s${i}_"]`).forEach(el=>el.addEventListener('input',()=>updateTotals(i)));
+    updateTotals(i);
+  });
+}
+function val(id){return Math.max(0,Math.floor(Number(document.getElementById(id)?.value||0)));}
+function updateTotals(i){
+  const front=LABELS.reduce((n,x)=>n+val(`s${i}_front_${x[0]}`),0);
+  const back=LABELS.reduce((n,x)=>n+val(`s${i}_back_${x[0]}`),0);
+  const mg=val(`s${i}_managerial`);
+  document.getElementById(`s${i}_front_total`).textContent=front;
+  document.getElementById(`s${i}_back_total`).textContent=back;
+  document.getElementById(`s${i}_all_total`).textContent=front+back+mg;
+}
+function collectStores(){
+  return STORE_NAMES.map((store,i)=>({
+    store,managerial:val(`s${i}_managerial`),
+    front:Object.fromEntries(LABELS.map(([k])=>[k,val(`s${i}_front_${k}`)])),
+    back:Object.fromEntries(LABELS.map(([k])=>[k,val(`s${i}_back_${k}`)]))
+  }));
+}
+function addMovement(m={}){
+  const row=document.createElement('div');row.className='movement-row';
+  row.innerHTML=`
+    <div><label>TANGGAL</label><input type="date" class="m-date" value="${esc(m.date||document.getElementById('referenceDate').value)}"></div>
+    <div><label>STORE</label><select class="m-store">${STORE_NAMES.map(s=>`<option ${s===m.store?'selected':''}>${esc(s)}</option>`).join('')}</select></div>
+    <div><label>JENIS</label><select class="m-type"><option ${m.type==='RESIGN/END'?'selected':''}>RESIGN/END</option><option ${m.type==='RESES'?'selected':''}>RESES</option></select></div>
+    <div><label>SECTION</label><select class="m-section">${['MANAGERIAL','FRONT','BACK'].map(s=>`<option ${s===m.section?'selected':''}>${s}</option>`).join('')}</select></div>
+    <div><label>JUMLAH</label><input class="m-qty" type="number" min="1" value="${esc(m.quantity||1)}"></div>
+    <div><label>NAMA CREW</label><input class="m-name" value="${esc(m.name||'')}" placeholder="Nama (opsional)"></div>
+    <div><label>CATATAN</label><input class="m-notes" value="${esc(m.notes||'')}" placeholder="Keterangan"></div>
+    <button class="danger" onclick="this.parentElement.remove()">Hapus</button>`;
+  document.getElementById('movementRows').appendChild(row);
+}
+function collectMovements(){
+  return [...document.querySelectorAll('.movement-row')].map(r=>({
+    date:r.querySelector('.m-date').value,store:r.querySelector('.m-store').value,
+    type:r.querySelector('.m-type').value,section:r.querySelector('.m-section').value,
+    quantity:r.querySelector('.m-qty').value,name:r.querySelector('.m-name').value,
+    notes:r.querySelector('.m-notes').value
+  }));
+}
+function loadMonth(){
+  const key=document.getElementById('period').value;if(!key)return setStatus('Pilih periode terlebih dahulu.');
+  apiGet({action:'get',periodKey:key}, data=>{
+    if(data && data.error) return setStatus('Gagal memuat: '+data.error);
+    document.getElementById('movementRows').innerHTML='';
+    renderStores(data.stores || []);
+    (data.movements || []).forEach(addMovement);
+    if(data.referenceDate) document.getElementById('referenceDate').value=data.referenceDate;
+    setStatus('Data periode '+key+' berhasil dimuat.');
+  }, err=>setStatus('Gagal memuat data: '+err));
+}
+function saveMonth(){
+  const periodKey=document.getElementById('period').value;
+  const referenceDate=document.getElementById('referenceDate').value;
+  if(!periodKey||!referenceDate)return setStatus('Periode dan tanggal acuan wajib diisi.');
+  const payload={periodKey,referenceDate,stores:collectStores(),movements:collectMovements()};
+  apiPost(payload);
+}
+function fetchReport(cb){
+  const key=document.getElementById('period').value;if(!key)return setStatus('Pilih periode.');
+  apiGet({action:'get',periodKey:key}, data=>{
+    if(data && data.error) return setStatus('Gagal mengambil laporan: '+data.error);
+    cb(data);
+  }, err=>setStatus('Gagal mengambil laporan: '+err));
+}
+function totals(s){const f=Object.values(s.front).reduce((a,b)=>a+Number(b||0),0),b=Object.values(s.back).reduce((a,b)=>a+Number(b||0),0);return {front:f,back:b,all:f+b+Number(s.managerial||0)};}
+function whatsappText(data){
+  const month=data.periodKey.split('-');const names=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  let out=`Berikut data Actual MG per ${data.stores[0]?.referenceDate||'-'}\n\n`;
+  data.stores.forEach((s,i)=>{
+    const t=totals(s);out+=`${i+1}. Store : ${s.store}\n Managerial : ${s.managerial}\n\n Front : ${t.front}\n`;
+    LABELS.forEach(([k,l])=>out+=`* ${l} : ${s.front[k]||0}\n`);
+    out+=`\nBack : ${t.back}\n`;LABELS.forEach(([k,l])=>out+=`* ${l} : ${s.back[k]||0}\n`);
+    const moves=data.movements.filter(m=>m.store===s.store);
+    ['RESIGN/END','RESES'].forEach(type=>{
+      const list=moves.filter(m=>m.type===type);
+      out+=`\n${type} : ${list.length?list.map(m=>`${m.quantity} ${m.section}${m.name?' ('+m.name+')':''}${m.notes?' - '+m.notes:''} per ${m.date}`).join('; '):'-'}\n`;
+    });
+    out+='\n';
+  });
+  return out+`Periode laporan: ${names[Number(month[1])-1]} ${month[0]}\nTerima kasih.`;
+}
+function exportWhatsApp(){
+  fetchReport(data=>{const text=whatsappText(data);const box=document.getElementById('waOutput');box.value=text;box.classList.remove('hidden');box.select();document.execCommand('copy');setStatus('Format WhatsApp dibuat dan dicoba disalin.');});
+}
+function exportExcel(){
+  fetchReport(data=>{
+    let rows=[['STORE','MANAGERIAL','FRONT TETAP/KONTRAK','FRONT MAGANG','FRONT DW','FRONT PART TIME','TOTAL FRONT','BACK TETAP/KONTRAK','BACK MAGANG','BACK DW','BACK PART TIME','TOTAL BACK','TOTAL MANPOWER']];
+    data.stores.forEach(s=>{const t=totals(s);rows.push([s.store,s.managerial,s.front.tetapKontrak,s.front.magang,s.front.dw,s.front.partTime,t.front,s.back.tetapKontrak,s.back.magang,s.back.dw,s.back.partTime,t.back,t.all]);});
+    rows.push([]);rows.push(['JENIS','TANGGAL','STORE','SECTION','JUMLAH','NAMA','CATATAN']);
+    data.movements.forEach(m=>rows.push([m.type,m.date,m.store,m.section,m.quantity,m.name,m.notes]));
+    const html='<table>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+String(c??'').replace(/[&<>]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[x]))+'</td>').join('')+'</tr>').join('')+'</table>';
+    const blob=new Blob(['\ufeff',html],{type:'application/vnd.ms-excel'});
+    downloadBlob(blob,'Main_Guide_'+data.periodKey+'.xls');
+  });
+}
+function downloadBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();URL.revokeObjectURL(a.href);}
+function apiGet(params, success, failure){
+  const callback='mg_jsonp_'+Date.now()+'_'+Math.floor(Math.random()*100000);
+  const query=new URLSearchParams({...params,callback}).toString();
+  const script=document.createElement('script');
+  window[callback]=data=>{
+    try{success(data);}catch(err){failure(err.message||String(err));}
+    finally{delete window[callback];script.remove();}
+  };
+  script.onerror=()=>{delete window[callback];script.remove();failure('Endpoint tidak merespons. Periksa deployment Apps Script.');};
+  script.src=API_URL+'?'+query;
+  document.body.appendChild(script);
+}
+function apiPost(payload){
+  let frame=document.getElementById('mgPostFrame');
+  if(!frame){
+    frame=document.createElement('iframe');frame.name='mgPostFrame';frame.id='mgPostFrame';
+    frame.style.display='none';document.body.appendChild(frame);
+  }
+  let form=document.getElementById('mgPostForm');
+  if(form) form.remove();
+  form=document.createElement('form');form.id='mgPostForm';form.method='POST';
+  form.action=API_URL;form.target='mgPostFrame';form.style.display='none';
+  const input=document.createElement('input');input.type='hidden';input.name='payload';
+  input.value=JSON.stringify(payload);form.appendChild(input);document.body.appendChild(form);
+  window.addEventListener('message',function handler(event){
+    if(!event.data || event.data.type!=='MG_SAVE_RESULT') return;
+    window.removeEventListener('message',handler);
+    setStatus(event.data.success ? (event.data.message||'Data berhasil disimpan.') : ('Gagal menyimpan: '+(event.data.message||'Periksa Apps Script.')));
+  });
+  setStatus('Mengirim data ke database...');
+  form.submit();
+}
+function init(){
+  const now=new Date(), yyyy=now.getFullYear(), mm=String(now.getMonth()+1).padStart(2,'0');
+  document.getElementById('period').value=`${yyyy}-${mm}`;
+  document.getElementById('referenceDate').value=`${yyyy}-${mm}-${String(now.getDate()).padStart(2,'0')}`;
+  apiGet({action:'init'}, d=>{
+    if(!d || !Array.isArray(d.stores)) return setStatus('Respons API tidak sesuai. Pastikan Code.gs sudah menggunakan backend MAIN GUIDE API.');
+    STORE_NAMES=d.stores;renderStores([]);loadMonth();
+  }, err=>setStatus('Gagal menghubungkan API: '+err));
+}
+window.addEventListener('load',init);
+</script>
+</body>
+</html>
