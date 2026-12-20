@@ -46,7 +46,6 @@ button:disabled{opacity:.55;cursor:wait}.primary{background:var(--navy);color:#f
  <div><label>PILIH STORE</label><select id="storeSelect" onchange="switchStore()"></select></div>
  <div><label>TANGGAL ACUAN ACTUAL</label><input id="referenceDate" type="date"></div>
  <div class="actions"><button class="blue" id="loadBtn" onclick="loadPeriod()">MUAT PERIODE</button></div>
- <div class="actions"><button class="primary" id="saveBtn" onclick="savePeriod()">SIMPAN STORE</button></div>
 </section>
 <section class="panel"><h2 class="section-title">STATUS INPUT STORE</h2><div id="storeStatus" class="actions"></div><p class="note" id="completionNote"></p></section>
 <div class="summary-grid">
@@ -60,6 +59,7 @@ button:disabled{opacity:.55;cursor:wait}.primary{background:var(--navy);color:#f
  <p class="note">Catat setiap perubahan manpower pada bulan yang dipilih. Nama crew dan keterangan dapat diisi untuk memperjelas histori.</p>
  <div id="movementRows"></div>
  <div class="actions no-print" style="margin-top:12px"><button class="blue" onclick="addMovement()">+ TAMBAH CATATAN</button></div>
+ <div class="actions no-print" style="margin-top:18px;justify-content:flex-end"><button class="primary" id="saveBtn" onclick="savePeriod()">SIMPAN DATA</button></div>
 </section>
 <section class="panel">
  <h2 class="section-title">EXPORT REPORT</h2>
@@ -75,12 +75,6 @@ button:disabled{opacity:.55;cursor:wait}.primary{background:var(--navy);color:#f
 </main>
 
 <!-- Endpoint Apps Script diatur di CONFIG di bawah. -->
-<iframe name="mgPostFrame" id="mgPostFrame" class="hidden"></iframe>
-<form id="mgPostForm" method="post" target="mgPostFrame" class="hidden">
- <input name="action" value="save">
- <input name="payload" id="postPayload">
-</form>
-
 <script>
 /* WAJIB: ganti URL di bawah dengan URL Web App Apps Script berakhiran /exec. */
 const CONFIG={API_URL:"https://script.google.com/macros/s/AKfycbx77SPspLQWSqLU8iyDEFG8cU6-ROgJmjtNa_Z-m9reqha0gRilQ8-luKyV0geoS-Qa/exec"};
@@ -177,27 +171,21 @@ function renderStoreStatus(done){
  document.getElementById("storeStatus").innerHTML=STORE_NAMES.map(s=>`<span class="store-status ${done.includes(s)?"done":""}">${done.includes(s)?"✓ ":"○ "}${safe(s)} — ${done.includes(s)?"SELESAI":"BELUM INPUT"}</span>`).join("");
  const missing=STORE_NAMES.filter(s=>!done.includes(s));document.getElementById("completionNote").textContent=missing.length?"Belum lengkap. Store belum input: "+missing.join(", "):"Lengkap. Seluruh 4 store sudah menyimpan data.";
 }
-function postSave(payload){
- return new Promise((resolve,reject)=>{
-  const iframe=document.getElementById("mgPostFrame"),form=document.getElementById("mgPostForm");
-  let done=false;
-  const finish=(ok,msg)=>{if(done)return;done=true;clearTimeout(postTimer);window.removeEventListener("message",onMessage);ok?resolve(msg):reject(new Error(msg||"Penyimpanan gagal."))};
-  const onMessage=ev=>{if(ev.source!==iframe.contentWindow)return;if(ev.data&&ev.data.type==="MG_SAVE_RESULT")finish(!!ev.data.success,ev.data.message)};
-  window.addEventListener("message",onMessage);
-  document.getElementById("postPayload").value=JSON.stringify(payload);
-  postTimer=setTimeout(()=>finish(false,"Belum menerima konfirmasi dari Apps Script. Muat ulang periode untuk memastikan data tersimpan."),25000);
-  form.action=CONFIG.API_URL;
-  form.submit();
- });
+async function postSave(payload){
+ // Simpan melalui JSONP agar respons sukses/error dari Apps Script dapat dibaca browser.
+ // Payload manpower dan movement dikirim sebagai satu request untuk store terpilih.
+ const result=await jsonp({action:"save",payload:JSON.stringify(payload)});
+ if(!result||result.success!==true)throw new Error(result?.error||result?.message||"Apps Script tidak mengonfirmasi penyimpanan.");
+ return result.message||"Data berhasil disimpan.";
 }
 async function savePeriod(){
  const periodKey=document.getElementById("period").value,referenceDate=document.getElementById("referenceDate").value,store=document.getElementById("storeSelect").value;
  if(!periodKey||!referenceDate||!store)return setStatus("Periode, store, dan tanggal acuan wajib diisi.");
  if(!confirm("Simpan/update "+store+" untuk "+monthName(periodKey)+"? Store lain tidak akan berubah."))return;
- const btn=document.getElementById("saveBtn");btn.disabled=true;
+ const btn=document.getElementById("saveBtn");if(btn)btn.disabled=true;
  try{const payload={periodKey,referenceDate,store,storeData:collectStore(),movements:collectMovements().filter(m=>m.store===store)};
  const result=await postSave(payload);setStatus(result||("Data "+store+" berhasil disimpan."));await loadPeriod();}
- catch(e){setStatus("Penyimpanan: "+e.message)}finally{btn.disabled=false}
+ catch(e){setStatus("Penyimpanan gagal: "+e.message)}finally{if(btn)btn.disabled=false}
 }
 function totals(s){const f=CATS.reduce((n,[k])=>n+Number(s.front?.[k]||0),0),b=CATS.reduce((n,[k])=>n+Number(s.back?.[k]||0),0);return{front:f,back:b,all:f+b+Number(s.managerial||0)}}
 function makeWhatsApp(data){
