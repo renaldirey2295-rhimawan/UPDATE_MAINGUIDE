@@ -145,11 +145,16 @@ function loadMonth(){
   }, err=>setStatus('Gagal memuat data: '+err));
 }
 function saveMonth(){
-  const periodKey=document.getElementById('period').value;
-  const referenceDate=document.getElementById('referenceDate').value;
-  if(!periodKey||!referenceDate)return setStatus('Periode dan tanggal acuan wajib diisi.');
-  const payload={periodKey,referenceDate,stores:collectStores(),movements:collectMovements()};
-  apiPost(payload);
+  try{
+    const periodKey=document.getElementById('period').value;
+    const referenceDate=document.getElementById('referenceDate').value;
+    if(!periodKey||!referenceDate)return setStatus('Periode dan tanggal acuan wajib diisi.');
+    if(!STORE_NAMES.length)return setStatus('Daftar store belum berhasil dimuat. Muat ulang halaman.');
+    const payload={periodKey,referenceDate,stores:collectStores(),movements:collectMovements()};
+    apiPost(payload);
+  }catch(err){
+    setStatus('Kesalahan saat menyiapkan data: '+(err.message||String(err)));
+  }
 }
 function fetchReport(cb){
   const key=document.getElementById('period').value;if(!key)return setStatus('Pilih periode.');
@@ -203,24 +208,39 @@ function apiGet(params, success, failure){
   document.body.appendChild(script);
 }
 function apiPost(payload){
-  let frame=document.getElementById('mgPostFrame');
-  if(!frame){
-    frame=document.createElement('iframe');frame.name='mgPostFrame';frame.id='mgPostFrame';
-    frame.style.display='none';document.body.appendChild(frame);
-  }
-  let form=document.getElementById('mgPostForm');
-  if(form) form.remove();
-  form=document.createElement('form');form.id='mgPostForm';form.method='POST';
-  form.action=API_URL;form.target='mgPostFrame';form.style.display='none';
-  const input=document.createElement('input');input.type='hidden';input.name='payload';
-  input.value=JSON.stringify(payload);form.appendChild(input);document.body.appendChild(form);
-  window.addEventListener('message',function handler(event){
-    if(!event.data || event.data.type!=='MG_SAVE_RESULT') return;
-    window.removeEventListener('message',handler);
-    setStatus(event.data.success ? (event.data.message||'Data berhasil disimpan.') : ('Gagal menyimpan: '+(event.data.message||'Periksa Apps Script.')));
-  });
   setStatus('Mengirim data ke database...');
-  form.submit();
+  const body='payload='+encodeURIComponent(JSON.stringify(payload));
+  fetch(API_URL,{
+    method:'POST',
+    mode:'no-cors',
+    headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
+    body
+  }).then(()=>{
+    setStatus('Data terkirim. Sedang memverifikasi penyimpanan...');
+    // no-cors tidak membuka isi respons POST; verifikasi dilakukan dengan membaca ulang periode.
+    setTimeout(()=>{
+      apiGet({action:'get',periodKey:payload.periodKey}, data=>{
+        if(data && data.error) return setStatus('Pengiriman dilakukan, tetapi verifikasi gagal: '+data.error);
+        const actualOk=(data.stores||[]).length===payload.stores.length &&
+          payload.stores.every(sent=>{
+            const saved=(data.stores||[]).find(x=>x.store===sent.store);
+            if(!saved) return false;
+            return Number(saved.managerial||0)===Number(sent.managerial||0) &&
+              ['tetapKontrak','magang','dw','partTime'].every(k=>
+                Number(saved.front?.[k]||0)===Number(sent.front?.[k]||0) &&
+                Number(saved.back?.[k]||0)===Number(sent.back?.[k]||0));
+          });
+        const movementOk=(data.movements||[]).length===payload.movements.length;
+        if(actualOk && movementOk){
+          setStatus('BERHASIL: data periode '+payload.periodKey+' sudah tersimpan dan terverifikasi.');
+        }else{
+          setStatus('Data belum terverifikasi. Periksa deployment Apps Script dan izin Web App, lalu coba lagi.');
+        }
+      },err=>setStatus('Data terkirim, tetapi tidak dapat diverifikasi: '+err));
+    },1800);
+  }).catch(err=>{
+    setStatus('Gagal mengirim data: '+(err.message||String(err)));
+  });
 }
 function init(){
   const now=new Date(), yyyy=now.getFullYear(), mm=String(now.getMonth()+1).padStart(2,'0');
